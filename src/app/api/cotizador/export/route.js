@@ -4,6 +4,7 @@ import { AIU } from '@/lib/cotizador/config';
 import { agruparPorCapitulo, calcularPresupuesto } from '@/lib/cotizador/engine';
 import { costoAPU, datosCargo, bucketInsumo, ctxParaZona } from '@/lib/apu-engine';
 import { crearClienteLectura, cargarDatosCatalogo } from '@/lib/server/catalogo-data';
+import { puedeExportarCompleto } from '@/lib/server/export-auth';
 
 /**
  * Exportación Excel del Cotizador (formato referente Hospital Civil Ipiales, estilo Kalarti).
@@ -143,6 +144,17 @@ export async function POST(request) {
 
     if (!items || items.length === 0) {
       return NextResponse.json({ error: 'No hay ítems para exportar' }, { status: 400 });
+    }
+
+    // ── Seguridad: la versión completa (de pago) solo con pago verificado, plan activo o staff ──
+    if (tipo !== 'gratuito') {
+      const permiso = await puedeExportarCompleto(request, { paymentId: body.paymentId });
+      if (!permiso.ok) {
+        return NextResponse.json(
+          { error: 'La versión completa requiere pago o un plan activo.', motivo: permiso.motivo },
+          { status: 402 }
+        );
+      }
     }
 
     // ── Recalcular en servidor con el motor único (no confiar en precios del cliente) ──

@@ -44,11 +44,17 @@ export default function PlansAndPayModal({
   const handleDescargaCompleta = async () => {
     setLoadingAction('completo');
     try {
-      // Solo si el usuario regresó con pago aprobado de Mercado Pago se descarga el archivo completo
-      if (pagoAprobado && onExportExcel) {
-        await onExportExcel('completo');
-        onClose();
-        return;
+      // 1) Intentar descarga completa: el servidor la autoriza si hay plan activo (gratis),
+      //    pago aprobado verificado en Mercado Pago o cuenta staff Kalarti.
+      if (onExportExcel && (pagoAprobado || userId)) {
+        try {
+          await onExportExcel('completo');
+          onClose();
+          return;
+        } catch (err) {
+          if (err?.code !== 402) throw err;
+          // 402 → sin plan ni pago: continuar a la pasarela
+        }
       }
 
       // Iniciar preferencia Checkout Pro con redirección en Mercado Pago (único medio de pago)

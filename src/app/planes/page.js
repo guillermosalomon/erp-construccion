@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { PLANES_CONSTRUCTORAS, formatMoney } from '@/lib/planes';
+import { PLANES_CONSTRUCTORAS, formatMoney, precioCopPlan } from '@/lib/planes';
 
 export const metadata = {
   title: 'Manual de Planes y Suscripciones ERP 5D | Kalarti S.A.S.',
@@ -214,7 +214,7 @@ export default function PlanesPage() {
 
           <div className="manual-plans-grid">
             {PLANES_CONSTRUCTORAS.map((plan) => {
-              const precioCop = typeof plan.precio === 'object' ? plan.precio?.COP : plan.precio;
+              const precioCop = precioCopPlan(plan);
               const itemsList = plan.beneficios || plan.incluye || [];
               const ctaLink = plan.ctaHref || `/registro?tipo=constructor&plan=${plan.id || plan.key}`;
               const ctaText = plan.ctaLabel || 'Comenzar Ahora';

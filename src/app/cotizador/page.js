@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useTransition } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
+import { supabase } from '@/lib/supabase';
 import {
   detectCurrency,
   saveCurrency,
@@ -42,6 +43,7 @@ export default function CotizadorPage() {
   const [notification, setNotification] = useState(null);
   const [pagoAprobado, setPagoAprobado] = useState(false);
   const descargaAutoPagoRef = useRef(false);
+  const paymentIdRef = useRef(null);
 
   // Detectar retorno de Mercado Pago (?pago=success|failure|pending)
   useEffect(() => {
@@ -51,6 +53,9 @@ export default function CotizadorPage() {
       const tipoProd = params.get('tipo') || 'EXPORTAR_EXCEL';
       if (estadoPago === 'success') {
         setPagoAprobado(true);
+        // Mercado Pago agrega payment_id / collection_id al back_url; el servidor lo verifica
+        const pid = params.get('payment_id') || params.get('collection_id');
+        if (pid) paymentIdRef.current = pid;
         if (tipoProd === 'EXPORTAR_EXCEL' || tipoProd === 'export') {
           descargaAutoPagoRef.current = true;
           setNotification('✅ ¡Pago aprobado en Mercado Pago! Descargando tu Presupuesto Excel Completo...');
@@ -194,11 +199,17 @@ export default function CotizadorPage() {
 
   const handleExportExcelDirect = async (tipo = 'completo') => {
     try {
+      let token = null;
+      try {
+        const { data } = (await supabase?.auth.getSession()) || {};
+        token = data?.session?.access_token || null;
+      } catch { /* sin sesión */ }
       const res = await fetch('/api/cotizador/export', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           tipo,
+          paymentId: paymentIdRef.current,
           proyectoNombre,
           ubicacion,
           items,
@@ -210,6 +221,9 @@ export default function CotizadorPage() {
         }),
       });
 
+      if (res.status === 402) {
+        throw Object.assign(new Error('REQUIERE_PAGO'), { code: 402 });
+      }
       if (!res.ok) throw new Error('Error al exportar');
 
       const blob = await res.blob();
@@ -223,6 +237,10 @@ export default function CotizadorPage() {
       a.remove();
     } catch (e) {
       console.error(e);
+      if (e?.code === 402) {
+        // Re-lanzar para que el modal de pago ofrezca Mercado Pago
+        throw e;
+      }
       alert('Hubo un problema generando el archivo Excel.');
     }
   };
@@ -231,7 +249,9 @@ export default function CotizadorPage() {
   useEffect(() => {
     if (descargaAutoPagoRef.current && !loadingCat && catalogoMap.size > 0 && items.length > 0) {
       descargaAutoPagoRef.current = false;
-      handleExportExcelDirect('completo');
+      handleExportExcelDirect('completo').catch(() => {
+        setNotification('⚠️ No pudimos verificar el pago todavía. Intenta descargar de nuevo en unos segundos desde "Exportar".');
+      });
     }
   }, [loadingCat, catalogoMap, items]);
 

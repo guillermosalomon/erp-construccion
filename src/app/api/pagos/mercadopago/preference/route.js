@@ -15,7 +15,7 @@ const CATALOGO_PRECIOS_SERVIDOR = {
   },
   PLAN_SUSCRIPCION_MENSUAL: {
     title: 'Plan Profesional Mensual — KALARTI ERP/Cotizador',
-    unitPrice: 49900,
+    unitPrice: PRODUCTOS.mensual?.precio?.COP || 39900,
     productoDb: 'mensual',
   },
   mensual: {

@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { sincronizarIdentidad } from '@/lib/identidad';
-import { PLANES_CONSTRUCTORAS, MAPA_TIPO_PRODUCTO_MP, formatMoney } from '@/lib/planes';
+import { PLANES_CONSTRUCTORAS, MAPA_TIPO_PRODUCTO_MP, formatMoney, precioCopPlan, normalizarPlan } from '@/lib/planes';
 
 const PERFILES_GATEWAY = [
   {
@@ -118,7 +118,7 @@ function RegistroContent() {
 
   const tipoParam = (searchParams.get('tipo') || '').toLowerCase();
   const subtipoParam = (searchParams.get('subtipo') || '').toLowerCase();
-  const planParam = (searchParams.get('plan') || 'erp_pro_mensual').toLowerCase();
+  const planParam = normalizarPlan(searchParams.get('plan'));
   const ofertaParam = searchParams.get('oferta') || '';
 
   const [selectedKey, setSelectedKey] = useState(() => {
@@ -309,9 +309,10 @@ function RegistroContent() {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                tipo_producto: tipoProductoMp,
-                user_id: authUser?.id || null,
-                email: form.email.trim(),
+                tipoProducto: tipoProductoMp,
+                referenciaId: `REG-${authUser?.id || form.email.trim()}`,
+                userId: authUser?.id || null,
+                userEmail: form.email.trim(),
                 nombre: form.nombre.trim(),
                 telefono: form.telefono.trim(),
               }),
@@ -765,7 +766,7 @@ function RegistroContent() {
                           {pl.nombre}
                         </div>
                         <div style={{ fontSize: 12, color: '#475569' }}>
-                          {pl.precio === 0 ? 'Sin costo' : `${formatMoney(pl.precio)} / ${pl.periodo}`}
+                          {precioCopPlan(pl) > 0 ? `${formatMoney(precioCopPlan(pl))} / ${pl.periodo}` : 'Sin costo'}
                         </div>
                       </button>
                     ))}
