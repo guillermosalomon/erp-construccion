@@ -8,7 +8,7 @@ Regla: al terminar cada etapa → `eslint` + `npm run build` → commit → **de
 |---|---|---|
 | 0 | RLS de tiendas, POS y personal | ✅ Resuelto (el usuario actualizó Supabase y ya responde; verificado el 13-nov) |
 | 1 | **Precios en $0 en /registro** (afiliaciones) + textos de afiliación + coherencia de precios + seguridad de la exportación | ✅ 14-nov (commit "etapa 1") |
-| 2 | Cotizador: cantidad 0, reordenar, eventos/analítica, modal de perfil antes de exportar, guardar proyecto → ERP | ⏳ |
+| 2 | Cotizador: cantidad 0, reordenar, eventos/analítica, modal de perfil antes de exportar, guardar proyecto → ERP | ✅ 30-nov (commit "etapa 2") · **Requiere ejecutar `migration-fase25-cotizador-analitica.sql` en Supabase** |
 | 3 | Menú "Iniciar sesión / Mi perfil" + estructura completa de **Mi Perfil** + suscripciones (renovar/cancelar) + eliminar usuario (solo ADMIN) | ⏳ |
 | 4 | Bonos de descuento (1 canje por correo, configurable) | ⏳ |
 | 5 | APU: override por proyecto / catálogo / nuevo · Gantt automático · buscadores de logística | ⏳ |

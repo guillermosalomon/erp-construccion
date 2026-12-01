@@ -17,6 +17,8 @@ import ItemPickerModal from '@/components/cotizador/ItemPickerModal';
 import MiniGanttView from '@/components/cotizador/MiniGanttView';
 import SaveProjectModal from '@/components/cotizador/SaveProjectModal';
 import PlansAndPayModal from '@/components/cotizador/PlansAndPayModal';
+import CrearPerfilModal, { CONTACTO_KEY } from '@/components/cotizador/CrearPerfilModal';
+import { registrarEvento } from '@/lib/cotizador/eventos';
 import './cotizador.css';
 
 export default function CotizadorPage() {
@@ -184,20 +186,64 @@ export default function CotizadorPage() {
   };
 
   const handleUpdateQty = (apuId, deltaOrVal, isAbsolute = false) => {
-    setItems(prev => {
-      return prev.map(it => {
-        if (it.apu_id !== apuId) return it;
-        let newQty = isAbsolute ? Number(deltaOrVal) : (Number(it.cantidad) || 0) + deltaOrVal;
-        return { ...it, cantidad: Math.max(0, isNaN(newQty) ? 0 : newQty) };
-      }).filter(it => it.cantidad > 0);
-    });
+    // La cantidad puede quedar en 0: el ítem permanece en la lista (no suma costo ni duración)
+    setItems(prev => prev.map(it => {
+      if (it.apu_id !== apuId) return it;
+      if (isAbsolute && deltaOrVal === '') return { ...it, cantidad: '' };
+      const newQty = isAbsolute ? Number(deltaOrVal) : (Number(it.cantidad) || 0) + deltaOrVal;
+      return { ...it, cantidad: Math.max(0, isNaN(newQty) ? 0 : newQty) };
+    }));
   };
 
   const handleRemoveItem = (apuId) => {
     setItems(prev => prev.filter(it => it.apu_id !== apuId));
   };
 
-  const handleExportExcelDirect = async (tipo = 'completo') => {
+  /* ─── Reordenar ítems (dentro de su capítulo) ─── */
+  // Mueve `apuId` a la posición de `targetApuId` en el arreglo global (el capítulo conserva el orden relativo)
+  const moverItem = (apuId, targetApuId) => {
+    if (!apuId || !targetApuId || apuId === targetApuId) return;
+    setItems(prev => {
+      const from = prev.findIndex(it => it.apu_id === apuId);
+      const to = prev.findIndex(it => it.apu_id === targetApuId);
+      if (from < 0 || to < 0) return prev;
+      const copy = [...prev];
+      const [movido] = copy.splice(from, 1);
+      copy.splice(to, 0, movido);
+      return copy;
+    });
+  };
+
+  // Cambiar el número de ítem (posición 1..n dentro del capítulo)
+  const moverAPosicion = (apuId, capItems, nuevaPos) => {
+    const n = capItems.length;
+    const pos = Math.min(n, Math.max(1, Math.round(Number(nuevaPos) || 1)));
+    const destino = capItems[pos - 1];
+    if (destino) moverItem(apuId, destino.apu_id);
+  };
+
+  // Arrastre con mouse o dedo (pointer events, sin librerías)
+  const [arrastrando, setArrastrando] = useState(null); // { apuId, capitulo }
+  const [sobreItem, setSobreItem] = useState(null);
+  const iniciarArrastre = (e, apuId, capitulo) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setArrastrando({ apuId, capitulo });
+  };
+  const moverArrastre = (e) => {
+    if (!arrastrando) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-apu-id]');
+    if (el && el.dataset.capitulo === arrastrando.capitulo) setSobreItem(el.dataset.apuId);
+  };
+  const soltarArrastre = () => {
+    if (arrastrando && sobreItem) moverItem(arrastrando.apuId, sobreItem);
+    setArrastrando(null);
+    setSobreItem(null);
+  };
+
+  // Exportación real (el modal de perfil se muestra antes para la versión gratuita sin sesión)
+  const ejecutarExportacion = async (tipo = 'completo', contacto = null) => {
+    const itemsConCantidad = items.filter(it => Number(it.cantidad) > 0);
     try {
       let token = null;
       try {
@@ -212,12 +258,13 @@ export default function CotizadorPage() {
           paymentId: paymentIdRef.current,
           proyectoNombre,
           ubicacion,
-          items,
+          items: itemsConCantidad,
           // Solo los APUs usados en el presupuesto (el servidor recalcula con el motor único)
-          catalogoMap: Object.fromEntries(items.filter(it => catalogoMap.has(it.apu_id)).map(it => [it.apu_id, catalogoMap.get(it.apu_id)])),
+          catalogoMap: Object.fromEntries(itemsConCantidad.filter(it => catalogoMap.has(it.apu_id)).map(it => [it.apu_id, catalogoMap.get(it.apu_id)])),
           fechaInicio,
           duracionDias: cronograma.duracionDias,
           cronograma,
+          clienteNombre: contacto?.nombre || user?.user_metadata?.nombre || undefined,
         }),
       });
 
@@ -235,6 +282,13 @@ export default function CotizadorPage() {
       document.body.appendChild(a);
       a.click();
       a.remove();
+
+      registrarEvento(tipo === 'gratuito' ? 'EXPORT_GRATIS' : 'EXPORT_COMPLETO', {
+        email: contacto?.email || user?.email || null,
+        municipio: ubicacion,
+        total: Math.round(totals.total),
+        meta: { proyecto: proyectoNombre, items: itemsConCantidad.length, telefono: contacto?.telefono || null },
+      });
     } catch (e) {
       console.error(e);
       if (e?.code === 402) {
@@ -243,6 +297,23 @@ export default function CotizadorPage() {
       }
       alert('Hubo un problema generando el archivo Excel.');
     }
+  };
+
+  // Punto de entrada usado por el modal de planes: la versión gratuita sin sesión pide un perfil breve
+  const [perfilPendiente, setPerfilPendiente] = useState(null); // { resolve, reject }
+  const handleExportExcelDirect = async (tipo = 'completo') => {
+    if (tipo === 'gratuito' && !user) {
+      let contactoGuardado = null;
+      try { contactoGuardado = JSON.parse(window.localStorage.getItem(CONTACTO_KEY) || 'null'); } catch { /* */ }
+      if (!contactoGuardado?.email) {
+        const contacto = await new Promise((resolve) => setPerfilPendiente({ resolve }));
+        setPerfilPendiente(null);
+        if (!contacto) return; // canceló
+        contactoGuardado = contacto;
+      }
+      return ejecutarExportacion('gratuito', contactoGuardado);
+    }
+    return ejecutarExportacion(tipo);
   };
 
   // Si regresó de Mercado Pago con pago aprobado de Excel, disparar descarga apenas cargue el catálogo
@@ -435,15 +506,54 @@ export default function CotizadorPage() {
                   </div>
 
                   {/* Lista de Ítems */}
-                  {cap.items.map(it => {
+                  {cap.items.map((it, posIdx) => {
                     const apu = it.apu || {};
+                    const esArrastrado = arrastrando?.apuId === it.apu_id;
+                    const esDestino = sobreItem === it.apu_id && !esArrastrado;
                     return (
-                      <div key={it.apu_id} className="item-card">
+                      <div
+                        key={it.apu_id}
+                        className="item-card"
+                        data-apu-id={it.apu_id}
+                        data-capitulo={cap.capitulo}
+                        style={{
+                          opacity: esArrastrado ? 0.55 : (Number(it.cantidad) > 0 ? 1 : 0.7),
+                          outline: esDestino ? '2px dashed #10b981' : 'none',
+                        }}
+                      >
+                        {/* Asa de arrastre (mouse y táctil) */}
+                        <button
+                          type="button"
+                          aria-label="Arrastrar para reordenar"
+                          title="Arrastra para reordenar"
+                          onPointerDown={(e) => iniciarArrastre(e, it.apu_id, cap.capitulo)}
+                          onPointerMove={moverArrastre}
+                          onPointerUp={soltarArrastre}
+                          onPointerCancel={soltarArrastre}
+                          style={{ touchAction: 'none', cursor: 'grab', background: 'none', border: 'none', color: '#64748b', fontSize: 18, padding: '0 6px 0 0', lineHeight: 1, alignSelf: 'center' }}
+                        >
+                          ⋮⋮
+                        </button>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                            <span style={{ fontSize: 10, background: 'rgba(255, 255, 255, 0.08)', padding: '2px 6px', borderRadius: 4, color: '#94a3b8' }}>
-                              {it.numero}
+                            <span style={{ fontSize: 10, background: 'rgba(255, 255, 255, 0.08)', padding: '2px 4px', borderRadius: 4, color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                              {cap.numero}.
+                              <input
+                                key={`${it.apu_id}-${posIdx}`}
+                                type="number"
+                                min={1}
+                                max={cap.items.length}
+                                defaultValue={posIdx + 1}
+                                title="Cambia el número para mover el ítem"
+                                aria-label="Número de ítem"
+                                onBlur={(e) => { if (Number(e.target.value) !== posIdx + 1) moverAPosicion(it.apu_id, cap.items, e.target.value); }}
+                                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                                style={{ width: 30, background: 'transparent', border: 'none', color: '#cbd5e1', fontSize: 10, padding: 0, outline: 'none' }}
+                              />
                             </span>
+                            {Number(it.cantidad) > 0 ? null : (
+                              <span style={{ fontSize: 10, color: '#fbbf24' }}>Cantidad en 0</span>
+                            )}
                             <span style={{ fontSize: 10, color: apu.cuadrilla_color || '#3b82f6', fontWeight: 600 }}>
                               👷 {apu.cuadrilla_nombre || 'Cuadrilla'}
                             </span>
@@ -598,6 +708,7 @@ export default function CotizadorPage() {
         onClose={() => setIsPickerOpen(false)}
         catalogo={catalogo}
         onAddItem={handleAddItem}
+        municipio={ubicacion}
       />
 
       <SaveProjectModal
@@ -609,10 +720,25 @@ export default function CotizadorPage() {
           total: totals.total,
           items,
           duracionDias: cronograma.duracionDias,
+          fechaInicio,
+          fechaFin: cronograma.fechaFin,
+          // Ítems en el orden visible (capítulo + posición) con fechas del cronograma
+          itemsDetalle: capitulos.flatMap(cap => cap.items.map(it => {
+            const tarea = (cronograma.tareas || []).find(t => t.apu_id === it.apu_id);
+            return {
+              apu_id: it.apu_id,
+              cantidad: Number(it.cantidad) || 0,
+              capitulo: cap.capitulo,
+              nombre: it.apu?.nombre,
+              fecha_inicio: tarea?.fecha_inicio || null,
+              fecha_fin: tarea?.fecha_fin || null,
+            };
+          })),
         }}
-        onSuccess={({ tipo, nombre }) => {
-          setNotification(`¡Listo ${nombre}! Tu presupuesto ha sido guardado exitosamente.`);
-          setTimeout(() => setNotification(null), 6000);
+        onSuccess={({ nombre, erp }) => {
+          const destino = erp?.estado === 'COTIZACION' ? ' Quedó en tus Cotizaciones.' : erp?.ok ? ' Ya está en tus Proyectos del ERP.' : '';
+          setNotification(`¡Listo ${nombre}! Tu presupuesto ha sido guardado exitosamente.${destino}`);
+          setTimeout(() => setNotification(null), 7000);
         }}
       />
 
@@ -626,6 +752,13 @@ export default function CotizadorPage() {
         userId={user?.id}
         pagoAprobado={pagoAprobado}
         onExportExcel={handleExportExcelDirect}
+      />
+
+      <CrearPerfilModal
+        isOpen={!!perfilPendiente}
+        onCancel={() => perfilPendiente?.resolve(null)}
+        onContinue={(contacto) => perfilPendiente?.resolve(contacto)}
+        municipio={ubicacion}
       />
     </div>
   );

@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
+import AnaliticaCotizadorView from './AnaliticaCotizadorView';
 
 const PLAN_INFO = {
   mensual: { label: 'Plan Mensual', badge: '#3b82f6', dias: 30, maxPry: 1 },
@@ -259,6 +260,12 @@ export default function SuscripcionesView() {
           >
             📋 Historial de Pagos & Cotizador ({filteredPagos.length})
           </button>
+          <button
+            className={`btn btn-sm ${activeTab === 'analitica' ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={() => setActiveTab('analitica')}
+          >
+            📈 Analítica Cotizador
+          </button>
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -285,6 +292,9 @@ export default function SuscripcionesView() {
           />
         </div>
       </div>
+
+      {/* TAB 3: ANALÍTICA DEL COTIZADOR */}
+      {activeTab === 'analitica' && <AnaliticaCotizadorView />}
 
       {/* TAB 1: SUSCRIPCIONES */}
       {activeTab === 'suscripciones' && (

@@ -5,6 +5,7 @@ import { useStore } from '@/store/StoreContext';
 import { supabase } from '@/lib/supabase';
 
 const ESTADOS = [
+  { value: 'COTIZACION', label: 'Cotización (Cotizador web)', color: '#0891b2' },
   { value: 'PLANEACION', label: 'Planeación', color: '#2563eb' },
   { value: 'EJECUCION', label: 'Ejecución', color: '#d97706' },
   { value: 'FINALIZADO', label: 'Finalizado', color: '#16a34a' },
@@ -72,27 +73,36 @@ export default function ProyectosView({ onOpenHub }) {
 
   const [viewMode, setViewMode] = useState('proyectos'); // 'proyectos' o 'cotizaciones'
 
+  // Presupuestos guardados desde el Cotizador por clientes sin plan → pestaña Cotizaciones
+  const esCotizacionCotizador = (p) => p.estado === 'COTIZACION' || p.plataforma_origen === 'cotizador_free';
+
   const filteredProyectos = useMemo(() => {
-    const base = viewMode === 'proyectos' ? state.proyectos : (state.chatCotizaciones || []).map(c => ({
-      id: c.id,
-      nombre: 'Cotización Sin Nombre',
-      cliente: c.cliente_nombre || 'Cliente Telegram',
-      ubicacion: c.ubicacion || 'No especificada',
-      estado: 'PLANEACION',
-      plataforma_origen: 'telegram',
-      creado_por: 'Bot Telegram',
-      is_cotizacion: true,
-      items: c.items || []
-    }));
+    const base = viewMode === 'proyectos'
+      ? state.proyectos.filter((p) => !esCotizacionCotizador(p))
+      : [
+          ...state.proyectos.filter(esCotizacionCotizador).map((p) => ({ ...p, is_cotizacion_web: true })),
+          ...(state.chatCotizaciones || []).map(c => ({
+            id: c.id,
+            nombre: 'Cotización Sin Nombre',
+            cliente: c.cliente_nombre || 'Cliente Telegram',
+            ubicacion: c.ubicacion || 'No especificada',
+            estado: 'PLANEACION',
+            plataforma_origen: 'telegram',
+            creado_por: 'Bot Telegram',
+            is_cotizacion: true,
+            items: c.items || []
+          })),
+        ];
 
     return base.filter((p) => {
       const matchSearch = !search || 
-        p.nombre.toLowerCase().includes(search.toLowerCase()) ||
+        (p.nombre || '').toLowerCase().includes(search.toLowerCase()) ||
         (p.cliente && p.cliente.toLowerCase().includes(search.toLowerCase()));
       
       const matchOrigen = filterOrigen === 'todos' || 
         (filterOrigen === 'mis' && p.creado_por === currentUser?.email) ||
         (filterOrigen === 'telegram' && p.plataforma_origen === 'telegram') ||
+        (filterOrigen === 'cotizador' && String(p.plataforma_origen || '').startsWith('cotizador')) ||
         (filterOrigen === 'web' && (!p.plataforma_origen || p.plataforma_origen === 'web'));
         
       return matchSearch && matchOrigen;
@@ -150,12 +160,12 @@ export default function ProyectosView({ onOpenHub }) {
 
   const handleDelete = (id) => {
     const item = state.proyectos.find(p => p.id === id);
-    if (viewMode === 'proyectos') {
+    if (item) {
       if (confirm(`¿Estás seguro de que deseas eliminar el proyecto "${item?.nombre}"? Se perderán todos sus ítems de presupuesto vinculados.`)) {
         dispatch({ type: 'DELETE_PROYECTO', payload: id });
       }
     } else {
-      alert('Funcionalidad de borrado de cotizaciones en desarrollo.');
+      alert('Funcionalidad de borrado de cotizaciones de Telegram en desarrollo.');
     }
   };
 
@@ -163,9 +173,11 @@ export default function ProyectosView({ onOpenHub }) {
     <>
       <div className="page-header">
         <div>
-          <h1>{viewMode === 'proyectos' ? 'Proyectos' : 'Cotizaciones Telegram'}</h1>
+          <h1>{viewMode === 'proyectos' ? 'Proyectos' : 'Cotizaciones'}</h1>
           <div className="page-header-subtitle">
-            {viewMode === 'proyectos' ? 'Gestión de proyectos de obra' : 'Presupuestos rápidos recibidos por el bot'}
+            {viewMode === 'proyectos'
+              ? 'Gestión de proyectos de obra'
+              : 'Presupuestos guardados desde el Cotizador web (clientes sin plan) y cotizaciones del bot de Telegram. Cambia el estado a "Planeación" para convertirlos en proyecto.'}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 12 }}>
@@ -212,6 +224,7 @@ export default function ProyectosView({ onOpenHub }) {
             <option value="todos">🌍 Todos los orígenes</option>
             <option value="mis">👤 Mis proyectos</option>
             <option value="telegram">📱 Telegram</option>
+            <option value="cotizador">🧮 Cotizador web</option>
             <option value="web">💻 Web / Manual</option>
           </select>
           <div className="toolbar-spacer" />

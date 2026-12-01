@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/lib/auth';
+import { supabase } from '@/lib/supabase';
+import { registrarEvento } from '@/lib/cotizador/eventos';
 
 export default function SaveProjectModal({
   isOpen,
@@ -71,7 +73,39 @@ export default function SaveProjectModal({
         console.warn('Aviso al procesar solicitud:', solData);
       }
 
-      onSuccess({ tipo, nombre });
+      // 3. Guardar el presupuesto como proyecto del ERP (Proyectos con plan / Cotizaciones sin plan)
+      let guardadoErp = null;
+      try {
+        const { data: ses } = (await supabase?.auth.getSession()) || {};
+        const token = ses?.session?.access_token;
+        if (token) {
+          const resP = await fetch('/api/cotizador/guardar-proyecto', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              nombre: proyectoData.nombre,
+              ubicacion: proyectoData.ubicacion,
+              fechaInicio: proyectoData.fechaInicio,
+              fechaFin: proyectoData.fechaFin,
+              total: proyectoData.total,
+              intencion: tipo,
+              mensaje,
+              items: proyectoData.itemsDetalle || proyectoData.items,
+            }),
+          });
+          guardadoErp = await resP.json().catch(() => null);
+        }
+      } catch (errErp) {
+        console.warn('No se pudo guardar el proyecto en el ERP:', errErp);
+      }
+      registrarEvento('GUARDAR', {
+        email: email || user?.email,
+        total: Math.round(Number(proyectoData.total) || 0),
+        municipio: proyectoData.ubicacion,
+        meta: { proyecto: proyectoData.nombre, items: proyectoData.items.length, intencion: tipo, erp: guardadoErp?.estado || null },
+      });
+
+      onSuccess({ tipo, nombre, erp: guardadoErp });
       onClose();
     } catch (err) {
       console.error('Error guardando proyecto:', err);

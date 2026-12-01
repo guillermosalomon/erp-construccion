@@ -1,27 +1,41 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { formatMoney } from '@/lib/cotizador/config';
+import { registrarEvento } from '@/lib/cotizador/eventos';
 
-export default function ItemPickerModal({ isOpen, onClose, catalogo, onAddItem }) {
+export default function ItemPickerModal({ isOpen, onClose, catalogo, onAddItem, municipio }) {
   const [search, setSearch] = useState('');
   const [selectedCat, setSelectedCat] = useState('ALL');
-
-  if (!isOpen) return null;
-
-  const categorias = ['ALL', ...new Set(catalogo.map(c => c.categoria))];
+  const ultimoTermino = useRef('');
 
   // Búsqueda sin tildes por nombre y descripción técnica (nunca por códigos)
   const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const terms = normTxt(search).split(/\s+/).filter(Boolean);
 
-  const filtered = catalogo.filter(item => {
+  const filtered = (catalogo || []).filter(item => {
     const matchesCat = selectedCat === 'ALL' || item.categoria === selectedCat;
     if (!matchesCat) return false;
     if (!terms.length) return true;
     const hay = normTxt(`${item.nombre} ${item.descripcion || ''}`);
     return terms.every(t => hay.includes(t));
   });
+  const totalResultados = filtered.length;
+
+  // Analítica: registrar el término buscado (con espera) y cuántos resultados obtuvo
+  useEffect(() => {
+    const termino = search.trim();
+    if (!isOpen || termino.length < 3 || termino === ultimoTermino.current) return undefined;
+    const t = setTimeout(() => {
+      ultimoTermino.current = termino;
+      registrarEvento('BUSQUEDA', { termino, resultados: totalResultados, municipio });
+    }, 900);
+    return () => clearTimeout(t);
+  }, [search, isOpen, totalResultados, municipio]);
+
+  if (!isOpen) return null;
+
+  const categorias = ['ALL', ...new Set((catalogo || []).map(c => c.categoria))];
 
   return (
     <div className="cot-modal-backdrop" onClick={onClose}>
@@ -120,6 +134,7 @@ export default function ItemPickerModal({ isOpen, onClose, catalogo, onAddItem }
                 <button
                   onClick={() => {
                     onAddItem(item.id);
+                    registrarEvento('AGREGAR_APU', { apu_id: item.id, termino: search.trim() || null, municipio });
                     onClose();
                   }}
                   className="btn-action-primary"
